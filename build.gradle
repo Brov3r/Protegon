@@ -1,70 +1,180 @@
-/**
- * Gradle plugins
- */
+import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
+
 plugins {
-    id 'com.github.johnrengelman.shadow' version '8.1.1'
     id 'java'
+    id 'com.gradleup.shadow' version '9.6.1'
 }
 
 group = 'com.brov3r.protegon'
-version = '1.4'
+version = providers.gradleProperty('version').orElse('0.0.0').get()
 
-/**
- * Path to the compiled Jar file
- */
-def buildPath = System.getenv('BUILD_PATH') ?: 'build';
+def baseArchiveName = rootProject.name
+def customBuildPath = System.getenv('BUILD_PATH') ?: layout.buildDirectory.get().asFile
+def projectDirectory = layout.projectDirectory.asFile
+def libsDirectory = new File(projectDirectory, 'libs')
+def siblingApiDirectory = new File(projectDirectory.parentFile, 'Avrix-API')
 
-/**
- * Repositories for project dependencies
- */
+// Every compile-only JAR can be supplied explicitly, but relative paths are resolved
+// against the project directory so the build never depends on a developer's machine.
+def avrixLoaderJarProperty = providers.gradleProperty('avrixLoaderJar')
+        .orElse(providers.environmentVariable('AVRIX_LOADER_JAR'))
+def avrixApiJarProperty = providers.gradleProperty('avrixApiJar')
+        .orElse(providers.environmentVariable('AVRIX_API_JAR'))
+def pzGameJarProperty = providers.gradleProperty('pzGameJar')
+        .orElse(providers.environmentVariable('PZ_GAME_JAR'))
+
+def resolveJar = { String label, Provider<String> configured, List<File> candidates, String hint ->
+    if (configured.isPresent()) {
+        File configuredPath = new File(configured.get())
+        File jar = configuredPath.isAbsolute()
+                ? configuredPath
+                : new File(projectDirectory, configured.get())
+        if (!jar.isFile()) {
+            throw new GradleException("${label} JAR not found: ${jar}")
+        }
+        return jar
+    }
+
+    File jar = candidates.find { it.isFile() }
+    if (jar == null) {
+        throw new GradleException(
+                "${label} JAR not found. Checked:\n" +
+                        candidates.collect { "  - ${it}" }.join('\n') +
+                        "\nPut the JAR into libs/ or set ${hint}."
+        )
+    }
+    return jar
+}
+
+def avrixLoaderJar = providers.provider {
+    resolveJar(
+            'Avrix loader',
+            avrixLoaderJarProperty,
+            [
+                    new File(libsDirectory, 'Avrix-Loader-2.6.0.jar'),
+                    new File(siblingApiDirectory, 'libs/Avrix-Loader-2.6.0.jar')
+            ],
+            '-PavrixLoaderJar=<path> or AVRIX_LOADER_JAR'
+    )
+}
+
+def avrixApiJar = providers.provider {
+    resolveJar(
+            'Avrix API',
+            avrixApiJarProperty,
+            [
+                    new File(libsDirectory, 'Avrix-API-1.2.0.jar'),
+                    new File(siblingApiDirectory, 'build/Avrix-API-1.2.0.jar')
+            ],
+            '-PavrixApiJar=<path> or AVRIX_API_JAR'
+    )
+}
+
+def pzGameJar = providers.provider {
+    resolveJar(
+            'Project Zomboid',
+            pzGameJarProperty,
+            [
+                    new File(libsDirectory, 'projectzomboid-42.22.2.jar'),
+                    new File(libsDirectory, 'ProjectZomboid-42.22.2.jar'),
+                    new File(siblingApiDirectory, 'libs/projectzomboid-42.22.2.jar'),
+                    new File(siblingApiDirectory, 'libs/ProjectZomboid-42.22.2.jar')
+            ],
+            '-PpzGameJar=<path> or PZ_GAME_JAR'
+    )
+}
+
 repositories {
     mavenCentral()
 }
 
-/**
- * Replacing data with current ones
- */
-processResources {
-    filesMatching('**/metadata.yml') {
-        filter {
-            it.replace('%PROJECT_VERSION%', version)
-        }
+dependencies {
+    // Runtime-provided APIs are never bundled into the plugin JAR.
+    compileOnly files(avrixLoaderJar)
+    compileOnly files(avrixApiJar)
+    compileOnly files(pzGameJar)
+
+    // Tests use the same runtime-provided APIs.
+    testImplementation files(avrixLoaderJar)
+    testImplementation files(avrixApiJar)
+    testImplementation files(pzGameJar)
+
+    // Test Platform
+    testImplementation platform('org.junit:junit-bom:6.2.0-M1')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testImplementation 'org.assertj:assertj-core:4.0.0-M1'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
     }
 }
 
-/**
- * Project Dependencies
- */
-dependencies {
-    /**
-     * Project Zomboid
-     * Dependencies are created via the Gradle task 'createZombieJar'
-     */
-    compileOnly files('./libs/ProjectZomboid-core-41.78.16.jar')
-    compileOnly files('./libs/ProjectZomboid-libs-41.78.16.jar')
-
-    /**
-     * Utils
-     */
-    compileOnly('org.javassist:javassist:3.30.2-GA')
-
-    /**
-     * Avrix Loader
-     */
-    compileOnly files('./libs/Avrix-Core-1.5.1.jar')
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 25
 }
 
-/**
- * Creating a Jar file wrapper (core) to run a game server
- */
-shadowJar {
-    archiveFileName.set("${rootProject.name}-${version}.jar")
-    destinationDirectory.set(file(buildPath))
+tasks.named('processResources', ProcessResources) {
+    filteringCharset = 'UTF-8'
+
+    def currentVersion = project.version.toString()
+    inputs.property('VERSION', currentVersion)
+
+    filesMatching('**/metadata.yml') {
+        filter { String line -> line.replace('%VERSION%', currentVersion) }
+    }
+
+    // The loader enumerates the wordlists directory from the plugin JAR, so no index is required.
+    from(new File(projectDirectory, 'wordlists')) {
+        include '*.txt', '*.md'
+        into 'wordlists'
+    }
+}
+
+tasks.named('shadowJar', ShadowJar) {
+    archiveBaseName.set(baseArchiveName)
+    archiveClassifier.set('')
+    destinationDirectory.set(file(customBuildPath))
 
     manifest {
         attributes(
-                'Implementation-Title': rootProject.name,
-                'Implementation-Version': version,
+                'Implementation-Title': baseArchiveName,
+                'Implementation-Version': project.version.toString(),
+                'Implementation-Vendor': 'Protegon'
         )
     }
+}
+
+tasks.named('jar') {
+    enabled = false
+}
+
+tasks.named('assemble') {
+    dependsOn tasks.named('shadowJar')
+}
+
+def verifyCompileOnlyJars = tasks.register('verifyCompileOnlyJars') {
+    group = 'build'
+    description = 'Verifies that the compile-only dependency JARs can be resolved.'
+
+    doLast {
+        logger.lifecycle("Avrix loader: ${avrixLoaderJar.get()}")
+        logger.lifecycle("Avrix API: ${avrixApiJar.get()}")
+        logger.lifecycle("Project Zomboid: ${pzGameJar.get()}")
+    }
+}
+
+tasks.named('compileJava') {
+    dependsOn verifyCompileOnlyJars
+}
+
+tasks.named('compileTestJava') {
+    dependsOn verifyCompileOnlyJars
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
 }

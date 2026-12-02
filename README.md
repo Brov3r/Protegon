@@ -3,36 +3,73 @@
 </div>
 
 <p align="center">
-    <img alt="PZ Version" src="https://img.shields.io/badge/Project_Zomboid-41.78.16-blue">
-    <img alt="Java version" src="https://img.shields.io/badge/Java-17-orange">
+    <img alt="PZ Version" src="https://img.shields.io/badge/Project_Zomboid-42.22+-blue">
+    <img alt="Java Version" src="https://img.shields.io/badge/Java-25-orange">
     <img alt="Environment" src="https://img.shields.io/badge/Environment-server-green">
-    <img alt="Avrix" src="https://img.shields.io/badge/AvrixLoader->=1.5.0-red">
+    <img alt="Avrix Loader" src="https://img.shields.io/badge/Avrix_Loader-2.6+-red">
+    <img alt="Avrix API" src="https://img.shields.io/badge/Avrix_API-1.2+-purple">
+    <img alt="GitHub License" src="https://img.shields.io/github/license/Brov3r/Protegon">
 </p>
 
-**Protegon** - Anti-cheat plugin designed to provide maximum protection against various forms of fraud and unauthorized
-access to the game server.
+**Protegon** is a server-side anti-cheat plugin for Project Zomboid dedicated servers, built as an Avrix plugin.
 
-# How to use
+## 🚀 Quick Start
 
-1) Install [AvrixLoader](https://github.com/Brov3r/Avrix)
-2) Download the plugin from the releases page
-2) Move to the `plugins` folder
-3) Start the server and shut down
-4) Configure the plugin in the plugin settings folder `plugins/protegon`
+1. Install the [Avrix Loader](https://github.com/Brov3r/Avrix/releases) `2.6+` into the dedicated server root.
+2. Download [Avrix API](https://github.com/Brov3r/Avrix-API/releases) `1.2+` and
+   [Protegon](https://github.com/Brov3r/Protegon/releases) `2.0.0`, then place both JARs into `plugins/`.
+3. Start the server through the loader, shut it down, and edit `plugins/protegon/config.yml`.
+4. Start the server again.
 
-# Disclaimer
+```powershell
+Set-Location "C:\Program Files (x86)\Steam\steamapps\common\Project Zomboid Dedicated Server"
+java -jar .\Avrix-Loader-2.6.jar
+```
 
-This software is provided "as is", without warranty of any kind, express or implied, including but not limited to the
-warranties of merchantability, fitness for a particular purpose, and noninfringement of third party rights. Neither the
-author of the software nor its contributors shall be liable for any direct, indirect, incidental, special, exemplary, or
-consequential damages (including, but not limited to, procurement of substitute goods or services; loss of use, data, or
-profits; or business interruption) however caused and on any theory of liability, whether in contract, strict liability,
-or tort (including negligence or otherwise) arising in any way out of the use of this software, even if advised of the
-possibility of such damage.
+## 🛡️ Modules
 
-By using this software, you agree to these terms and release the author of the software and its contributors from any
-liability associated with the use of this software.
+| Module | What it checks |
+|:---|:---|
+| VPN | Looks up new connections through iphub.info and applies the configured punishment. |
+| Thunder | Rejects the `event.thunder` client command. |
+| Change Stats | Blocks changes to another player's stats without edit permission. |
+| Chat Filter | Matches messages against the whitelist, blacklist, regex patterns, and word lists. |
+| Item Guard | Blocks item transactions that carry a client-supplied `extra` option. |
+| Faction Guard | Blocks faction creation in the name of an account that did not send the request. |
+| Character Guard | Rejects unknown, duplicate, disabled, or conflicting traits and out-of-range XP/perk values. |
+| Inventory Guard | Blocks container actions beyond the configured distance from the player. |
+| Ticket Guard | Binds ticket creation and viewing to the sending account; staff capabilities are kept. |
+| Chat Provenance | Blocks player messages that claim to come from Discord. |
+| Client Command Guard | Validates client-command arguments and distances before Lua handlers run. |
+| Combat Guard | Checks combat fields vanilla `HitWeapon` does not validate, such as equipped weapon, condition, hit count, and damage. |
+| Packet Rate Guard | Applies a token-bucket packet limit with optional drops and repeated-violation punishment. |
+| Join Privacy | Hides distant player profiles and suppresses the vehicle-request oracle. |
+| Safehouse Privacy | Hides foreign safehouse coordinates, owners, and members beyond the configured distance. |
+| WorldMap Privacy | Hides foreign private map symbols from each recipient. |
 
-# License
+Player profiles, vehicle requests, safehouse data, and private map markers are filtered per receiving connection; faction data stays vanilla so tags work as usual.
 
-This project is licensed under [MIT License](./LICENSE).
+## 🔑 Permissions
+
+Checks can be bypassed with Avrix permissions: `protegon.bypass` for every module, or `protegon.<module>.bypass` (for example `protegon.vpn.bypass`) for one module. Nothing is granted by default.
+
+Username and role bypass lists are configured in `general.bypassUsernames` and `general.bypassRoles` in `config.yml`.
+
+## 📚 Wordlists
+
+Every `wordlists/*.txt` file is discovered automatically through the GitHub Contents API. When GitHub is slow or unavailable, the `chatFilter.blackListWords` dictionary in `config.yml` is used offline.
+
+## 🔨 Build
+
+```powershell
+.\gradlew.bat shadowJar
+```
+
+The result is `build\Protegon-2.0.0.jar`. Avrix Loader, Avrix API, and Project Zomboid are declared `compileOnly`; place their JARs in `libs/` or set `-PavrixLoaderJar`, `-PavrixApiJar`, and `-PpzGameJar`.
+
+> [!WARNING]
+> False positives are possible, and Protegon cannot guarantee 100% protection.
+
+## ⚖️ License
+
+This project is licensed under the [MIT License](./LICENSE). Bundled word list attribution is in [wordlists/ATTRIBUTION.md](./wordlists/ATTRIBUTION.md).

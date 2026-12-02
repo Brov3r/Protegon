@@ -3,34 +3,52 @@
 #          General            #
 #                             #
 ###############################
-# General settings for all anti-cheats
+# General settings shared by all anti-cheat modules.
 general:
-  # Do you need to log received packets?
+  # Log incoming server packets through the Avrix network API.
+  # Logging is observational only: it never blocks a packet.
   isLogPacket: false
-  # Types of Packets to Ignore
-  ignorePacketType:
-    - "PlayerUpdate"
+  # Packet type names that are not logged. Use exact PacketTypes.PacketType enum names.
+  # Legacy key: ignorePacketType (used only when ignoredPacketTypes is absent).
+  ignoredPacketTypes:
     - "PlayerUpdateReliable"
+    - "PlayerUpdateUnreliable"
     - "TimeSync"
-    - "ZombieSimulation"
-    - "Validate"
+    - "ZombieSimulationReliable"
+    - "ZombieSimulationUnreliable"
     - "SyncRadioData"
     - "PlayerListensChannel"
-    - "ZombieSimulationReliable"
     - "ClientCommand"
-    - "Vehicles"
-    - "ChunkObjectState"
-  # Do you need to additionally block the IP when blocking?
-  isBanIpEnable: false
-  # Do you need to additionally block SteamID (if a license) when blocking?
-  isBanSteamIdEnable: false
-  # Nicknames of players on whom the anti-cheat will not work (white list)
-  whiteListUsername:
+    - "VehicleUpdate"
+    - "VehicleFullUpdate"
+    - "VehiclePhysicsReliable"
+    - "VehiclePhysicsUnreliable"
+    - "VehiclePassengerPosition"
+    - "ChunkObjectStateRequest"
+    - "ChunkObjectStateResponse"
+  # Also ban the player's IP when the account is banned.
+  # Legacy key: isBanIpEnable (used only when banIpOnBan is absent).
+  banIpOnBan: false
+  # Also ban the player's SteamID64 when the account is banned.
+  # Legacy key: isBanSteamIdEnable (used only when banSteamIdOnBan is absent).
+  banSteamIdOnBan: false
+  # Usernames that bypass every Protegon check. Case-insensitive.
+  # Legacy key: whiteListUsername (used only when bypassUsernames is absent).
+  bypassUsernames:
     - "admin"
-  # Groups of user rights for which anti-cheat will not work (white list)
-  whiteListGroup:
+  # Role names that bypass every Protegon check. Case-insensitive.
+  # Legacy key: whiteListGroup (used only when bypassRoles is absent).
+  bypassRoles:
     - "admin"
     - "moderator"
+  # Avrix API permissions can also bypass checks:
+  #   protegon.bypass            - every module
+  #   protegon.<module>.bypass   - one module (vpn, thunder, changestats, chatfilter,
+  #                                itemguard, inventoryguard, ticketguard, chatguard,
+  #                                factionguard, characterguard, clientcommandguard,
+  #                                combatguard, packetrateguard, joinprivacyguard,
+  #                                safehouseprivacy, worldmapprivacy)
+  # Nodes are granted in plugins/avrix-api/permissions.yml. Nothing is granted by default.
 
 ###############################
 #                             #
@@ -41,125 +59,72 @@ general:
 discordAlert:
   # Notification status: true - enabled, false - disabled
   isEnable: false
-  # Link to WebHook chat channel
+  # Link to WebHook chat channel (must be an absolute HTTPS URL)
   webHookURL: "..."
   # Nickname of the bot that will write notifications
-  botUsername: "WatchDog"
-  # Avatar of the bot that will write notifications
-  botAvatarURL: "https://img.freepik.com/free-icon/dog_318-285321.jpg?size=626&ext=jpg"
+  botUsername: "Protegon"
+  # Avatar of the bot that will write notifications.
+  # Leave empty to let Discord use the webhook's configured avatar.
+  botAvatarURL: ""
+  # Timeout for a single Discord request in milliseconds.
+  requestTimeoutMs: 5000
   # Template of the message that will be displayed in the chat
   # Arguments:
   # <PLAYER_NAME> - player nickname
-  # <ADMIN_NAME> - admin nickname
-  # <DATE> - punishment date
+  # <ADMIN_NAME> - issuer or source; "Protegon" for anti-cheat, "Unknown" when absent
+  # <DATE> - punishment time
+  # <PUNISHMENT> - KICK or BAN
   # <REASON> - reason for punishment
-  messageTemplate: "```\nPlayer: <PLAYER_NAME>\nAdmin: <ADMIN_NAME>\nDate: <DATE>\nReason: <REASON>\n```"
+  # <IP> - player IP address
+  # <STEAM_ID> - player SteamID64, or "unknown"
+  #
+  # Coverage: Protegon punishments and vanilla moderation (admin commands,
+  # admin UI and Avrix moderation API). An IP-only ban is reported when that IP
+  # belongs to an online player; offline SteamID-only bans are not reported.
+  messageTemplate: "**<PUNISHMENT>** | Player: **<PLAYER_NAME>**\n**Issued by:** <ADMIN_NAME>\n**Reason:** <REASON>\n**Time:** <DATE>"
 
 ###############################
 #                             #
 #            VPN              #
 #                             #
 ###############################
-# Anti VPN in all its glory
+# VPN detection through the iphub.info lookup service.
 vpn:
-  # Status of this anti-cheat: enabled or disabled
+  # Enable or disable this check.
   isEnable: true
   # Text that will be displayed to the player when receiving a punishment
   punishText: "Suspicious use of VPN"
-  # Choice of punishment for certain types of cheats
-  #  0 - nothing,
-  #  1 - only logging,
-  #  2 - kick from the server + logging,
-  #  3 - blocking by IP/SteamID + logging).
+  # Punishment:
+  #  0 - do nothing
+  #  1 - log only
+  #  2 - kick the player and log
+  #  3 - ban the account and log; the IP and SteamID64 are banned too only when
+  #      general.banIpOnBan / general.banSteamIdOnBan are enabled
   punishType: 2
   # API key from the 'iphub.info' service
-  API: "..."
-
-###############################
-#                             #
-#          VEHICLE            #
-#                             #
-###############################
-# Anti-cheat that prevents the use of Vehicle Cheat
-vehicleCommands:
-  # Status of this anti-cheat: enabled or disabled
-  isEnable: true
-  # Text that will be displayed to the player when receiving a punishment
-  punishText: "Suspicious use of Vehicle Cheat Commands"
-  # Choice of punishment for certain types of cheats
-  #  0 - nothing,
-  #  1 - only logging,
-  #  2 - kick from the server + logging,
-  #  3 - blocking by IP/SteamID + logging).
-  punishType: 3
+  # Legacy key: API (used only when apiKey is absent).
+  apiKey: "..."
+  # Timeout for a single HTTPS lookup in milliseconds.
+  # The timeout is applied to the request and its connection setup.
+  requestTimeoutMs: 5000
 
 ###############################
 #                             #
 #        Thunder              #
 #                             #
 ###############################
-# Anti-cheat that prevents the use of Thunder
+# Blocks the unguarded event.thunder cheat command.
 thunder:
-  # Status of this anti-cheat: enabled or disabled
+  # Enable or disable this check.
   isEnable: true
   # Text that will be displayed to the player when receiving a punishment
   punishText: "Suspicion of creating a thunderstorm (cheats)"
-  #  0 - nothing,
-  #  1 - only logging,
-  #  2 - kick from the server + logging,
-  #  3 - blocking by IP/SteamID + logging).
-  punishType: 2
-
-###############################
-#                             #
-#        Fire                 #
-#                             #
-###############################
-# Anti-cheat that prevents the use of Fire
-fire:
-  # Status of this anti-cheat: enabled or disabled
-  isEnable: true
-  # Text that will be displayed to the player when receiving a punishment
-  punishText: "Suspicion of creating a fire (cheats)"
-  #  0 - nothing,
-  #  1 - only logging,
-  #  2 - kick from the server + logging,
-  #  3 - blocking by IP/SteamID + logging).
-  punishType: 2
-
-###############################
-#                             #
-#        EXTRA INFO           #
-#                             #
-###############################
-# Anti-cheat that prevents the use of Extra Info
-extraInfo:
-  # Status of this anti-cheat: enabled or disabled
-  isEnable: true
-  # Text that will be displayed to the player when receiving a punishment
-  punishText: "Suspicious use of Extra Info"
-  # Choice of punishment for certain types of cheats
-  #  0 - nothing,
-  #  1 - only logging,
-  #  2 - kick from the server + logging,
-  #  3 - blocking by IP/SteamID + logging).
-  punishType: 3
-
-###############################
-#                             #
-#        Explosive            #
-#                             #
-###############################
-# Anti-cheat that prevents the use of Explosive
-explosive:
-  # Status of this anti-cheat: enabled or disabled
-  isEnable: true
-  # Text that will be displayed to the player when receiving a punishment
-  punishText: "Suspicion of bomb spawning"
-  #  0 - nothing,
-  #  1 - only logging,
-  #  2 - kick from the server + logging,
-  #  3 - blocking by IP/SteamID + logging).
+  # Punishment:
+  #  0 - do nothing
+  #  1 - log only
+  #  2 - kick the player and log
+  #  3 - ban the account and log; the IP and SteamID64 are banned too only when
+  #      general.banIpOnBan / general.banSteamIdOnBan are enabled
   punishType: 2
 
 ###############################
@@ -167,130 +132,359 @@ explosive:
 #        ChangeStats          #
 #                             #
 ###############################
-# Anti-cheat that prevents the use of Change Stats
+# Blocks unauthorized changes to another player's stats.
 changeStats:
-  # Status of this anti-cheat: enabled or disabled
+  # Enable or disable this check.
   isEnable: true
   # Text that will be displayed to the player when receiving a punishment
   punishText: "Suspicion of changing the player's stats through a cheat"
-  #  0 - nothing,
-  #  1 - only logging,
-  #  2 - kick from the server + logging,
-  #  3 - blocking by IP/SteamID + logging).
+  # Punishment:
+  #  0 - do nothing
+  #  1 - log only
+  #  2 - kick the player and log
+  #  3 - ban the account and log; the IP and SteamID64 are banned too only when
+  #      general.banIpOnBan / general.banSteamIdOnBan are enabled
   punishType: 3
 
 ###############################
 #                             #
-#        ItemSpawner          #
+#         ItemGuard           #
 #                             #
 ###############################
-# Anti-cheat that prevents the use of Item Dupe
-itemSpawner:
-  # Status of this anti-cheat: enabled or disabled
+# Blocks item transactions that carry a client-supplied "extra" option.
+# Vanilla never sends this field; a non-empty value can replace the source item with
+# an arbitrary item of the client's choice.
+itemGuard:
+  # Enable or disable this check.
   isEnable: true
   # Text that will be displayed to the player when receiving a punishment
-  punishText: "Suspicion of item spawning"
-  #  0 - nothing,
-  #  1 - only logging,
-  #  2 - kick from the server + logging,
-  #  3 - blocking by IP/SteamID + logging).
-  punishType: 3
-
-###############################
-#                             #
-#            Skill            #
-#                             #
-###############################
-# Anti-cheat that prevents the use of Skills Cheat
-skill:
-  # Status of this anti-cheat: enabled or disabled
-  isEnable: true
-  # Text that will be displayed to the player when receiving a punishment
-  punishText: "Suspicious use of Skills Cheat"
-  # Choice of punishment for certain types of cheats
-  #  0 - nothing,
-  #  1 - only logging,
-  #  2 - kick from the server + logging,
-  #  3 - blocking by IP/SteamID + logging).
-  punishType: 3
-  # The maximum level that can be obtained in a specified time
-  maxLevel: 10
-  # Minimum time (in-game) after which a player can level up above the specified level
-  minHours: 2
-
-###############################
-#                             #
-#        BrushTool            #
-#                             #
-###############################
-# Anti-cheat that prevents the use of BrushTool
-brushTool:
-  # Status of this anti-cheat: enabled or disabled
-  isEnable: true
-  # Text that will be displayed to the player when receiving a punishment
-  punishText: "Suspicious use of BrushTool"
-  # Choice of punishment for certain types of cheats
-  #  0 - nothing,
-  #  1 - only logging,
-  #  2 - kick from the server + logging,
-  #  3 - blocking by IP/SteamID + logging).
+  punishText: "Suspicion of forging an item transaction"
+  # Punishment:
+  #  0 - do nothing
+  #  1 - log only and allow the transaction
+  #  2 - kick the player and block the transaction
+  #  3 - ban the account and block the transaction; the IP and SteamID64 are banned
+  #      too only when general.banIpOnBan / general.banSteamIdOnBan are enabled
   punishType: 2
-  # An area where the player cannot place objects
-  placeDistanceMin: 6
-  placeDistanceMax: 15
-  # Object placement time in ms, which is considered cheating
-  placeTimeMin: 150
-  placeTimeMax: 1500
-  # Blacklist of sprites of objects to be placed on the map (for example, a water sprite cannot be placed in an honest way)
-  # The name of the sprite is indicated, not the object itself
-  blackListSprite:
-    # Below is a list of water tiles
-    - "blends_natural_02_0"
-    - "blends_natural_02_1"
-    - "blends_natural_02_2"
-    - "blends_natural_02_3"
-    - "blends_natural_02_4"
-    - "blends_natural_02_5"
-    - "blends_natural_02_6"
-    - "blends_natural_02_7"
-    - "blends_natural_02_8"
-    - "blends_natural_02_9"
-    - "blends_natural_02_10"
-    - "blends_natural_02_11"
-    - "blends_natural_02_12"
-    - "blends_natural_02_13"
-    - "blends_natural_02_14"
-    - "blends_natural_02_15"
-  # List of sprites for which anti-cheat will not work, you can specify a partial name
-  whiteListSprite:
-    - "invisible"
-    - "roofs"
+  # Allow mods to use the transaction "extra" option intentionally.
+  # Keep this false unless a mod on your server requires it.
+  allowExtra: false
 
 ###############################
 #                             #
-#        ChatImpersonator     #
+#       InventoryGuard        #
 #                             #
 ###############################
-# Filtering chat messages from players
-chatImpersonator:
-  # Status of this anti-cheat: enabled or disabled
+# Rejects item transactions, stat updates, field updates, and loot requests for world
+# containers farther than the configured distance from the player's server position.
+# Player inventories and bags carried by a player are never checked.
+inventoryGuard:
+  # Enable or disable this check.
   isEnable: true
   # Text that will be displayed to the player when receiving a punishment
-  punishText: "Suspicion of sending a message on someone else's behalf"
-  #  0 - nothing,
-  #  1 - only logging,
-  #  2 - kick from the server + logging,
-  #  3 - blocking by IP/SteamID + logging).
-  punishType: 3
+  punishText: "Suspicion of interacting with a distant container"
+  # Punishment:
+  #  0 - do nothing and allow the action
+  #  1 - log only and allow the action
+  #  2 - kick the player and block the action
+  #  3 - ban the account and block the action; the IP and SteamID64 are banned too
+  #      only when general.banIpOnBan / general.banSteamIdOnBan are enabled
+  punishType: 2
+  # Maximum distance in tiles for world objects, floor piles, and other containers.
+  maxContainerDistance: 3.0
+  # Maximum distance in tiles for vehicle containers and containers installed in vehicles.
+  maxVehicleDistance: 7.0
+
+###############################
+#                             #
+#         TicketGuard         #
+#                             #
+###############################
+# Binds ticket creation and viewing to the sending account. Roles with the
+# AnswerTickets or CanSeeMessageForAdmin capability keep staff access.
+ticketGuard:
+  # Enable or disable this check.
+  isEnable: true
+  # Text that will be displayed to the player when receiving a punishment
+  punishText: "Suspicion of forging a ticket author"
+  # Punishment:
+  #  0 - do nothing and allow the action
+  #  1 - log only and allow the action
+  #  2 - kick the player and block the action
+  #  3 - ban the account and block the action; the IP and SteamID64 are banned too
+  #      only when general.banIpOnBan / general.banSteamIdOnBan are enabled
+  punishType: 2
+
+###############################
+#                             #
+#          ChatGuard          #
+#                             #
+###############################
+# Rejects player chat messages that claim to come from Discord. Incoming Discord
+# messages use a separate server path and are not affected.
+chatGuard:
+  # Enable or disable this check.
+  isEnable: true
+  # Text that will be displayed to the player when receiving a punishment
+  punishText: "Suspicion of forging a Discord chat message"
+  # Punishment:
+  #  0 - do nothing and allow the message
+  #  1 - log only and allow the message
+  #  2 - kick the player and block the message
+  #  3 - ban the account and block the message; the IP and SteamID64 are banned too
+  #      only when general.banIpOnBan / general.banSteamIdOnBan are enabled
+  punishType: 2
+
+###############################
+#                             #
+#        FactionGuard         #
+#                             #
+###############################
+# Blocks faction creation performed in the name of an account that does not belong
+# to the sending connection. Roles with the FactionCheat capability keep the vanilla
+# ability to create factions for other players.
+factionGuard:
+  # Enable or disable this check.
+  isEnable: true
+  # Text that will be displayed to the player when receiving a punishment
+  punishText: "Suspicion of creating a faction for another player"
+  # Punishment:
+  #  0 - do nothing
+  #  1 - log only and allow the action
+  #  2 - kick the player and block the action
+  #  3 - ban the account and block the action; the IP and SteamID64 are banned too
+  #      only when general.banIpOnBan / general.banSteamIdOnBan are enabled
+  punishType: 2
+
+###############################
+#                             #
+#       CharacterGuard        #
+#                             #
+###############################
+# Blocks hard invariant violations in client-supplied character data:
+#   - unknown or duplicate traits;
+#   - traits disabled in multiplayer;
+#   - mutually exclusive trait pairs from server definitions;
+#   - XP boost values outside 0..10;
+#   - synchronised perk levels outside 0..10.
+# Point budgets and legitimate high levels are not checked.
+characterGuard:
+  # Enable or disable this check.
+  isEnable: true
+  # Text that will be displayed to the player when receiving a punishment
+  punishText: "Suspicion of forging character traits or perks"
+  # Punishment:
+  #  0 - do nothing
+  #  1 - log only and allow the action
+  #  2 - kick the player and block the action
+  #  3 - ban the account and block the action; the IP and SteamID64 are banned too
+  #      only when general.banIpOnBan / general.banSteamIdOnBan are enabled
+  punishType: 2
+
+###############################
+#                             #
+#     ClientCommandGuard      #
+#                             #
+###############################
+# Validates client-command arguments before the Lua command handlers run.
+clientCommandGuard:
+  # Enable or disable this check.
+  isEnable: true
+  # Text that will be displayed to the player when receiving a punishment
+  punishText: "Suspicion of using a forged client command"
+  # Punishment:
+  #  0 - do nothing
+  #  1 - log only and allow the command
+  #  2 - kick the player and block the command
+  #  3 - ban the account and block the command; the IP and SteamID64 are banned
+  #      too only when general.banIpOnBan / general.banSteamIdOnBan are enabled
+  punishType: 2
+  # Maximum distance in tiles for window damage commands.
+  maxVehicleHitDistance: 45
+  # Maximum distance in tiles for headlight configuration.
+  maxHeadlightDistance: 5
+  # Maximum player distance in tiles when attaching a trailer.
+  maxTrailerAttachDistance: 12
+  # Maximum player distance in tiles when detaching a trailer.
+  maxTrailerDetachDistance: 6
+  # Maximum distance in tiles for key-on-door commands.
+  maxKeyDoorDistance: 6
+  # Maximum distance in tiles for stove commands.
+  maxStoveDistance: 4
+  # Maximum remote-control range accepted from the client.
+  maxRemoteRange: 20
+  # Maximum remote-control id accepted from the client.
+  maxRemoteId: 99999
+  # Allow commands that vanilla never sends from the client.
+  # Keep false unless a mod on your server requires them.
+  allowNonVanillaCommands: false
+  # Maximum window damage amount accepted from the client.
+  maxVehicleDamage: 1000
+
+###############################
+#                             #
+#         CombatGuard         #
+#                             #
+###############################
+# Covers combat fields that the vanilla HitWeapon anti-cheat does not validate.
+# Range, ammunition, and the coarse attack rate are left to vanilla.
+combatGuard:
+  # Enable or disable this check.
+  isEnable: true
+  # Text that will be displayed to the player when receiving a punishment
+  punishText: "Suspicion of forged combat data"
+  # Punishment:
+  #  0 - do nothing and allow the hit
+  #  1 - log only and allow the hit
+  #  2 - kick the player and cancel the hit packet
+  #  3 - ban the account and cancel the hit packet; the IP and SteamID64 are banned
+  #      too only when general.banIpOnBan / general.banSteamIdOnBan are enabled
+  punishType: 2
+  # Require the attacking weapon to be held in the primary or secondary hand.
+  # Bare hands are always accepted. A weapon that only exists in the inventory is
+  # rejected because the vanilla weapon parser resolves any matching inventory item.
+  requireEquippedWeapon: true
+  # Require a non-bare-hands weapon to have positive condition.
+  requirePositiveCondition: true
+  # Maximum number of hit entries accepted in one per-target packet.
+  maxHitsPerPacket: 16
+  # Maximum zombie hit damage is min(200, maxDamage * multiplier + flat).
+  maxZombieDamageMultiplier: 3.0
+  maxZombieDamageFlat: 10.0
+  # Reject an aim-at-floor PvP attack unless the target is prone.
+  blockAimAtFloorWithoutProne: true
+  # Extra distance in tiles allowed beyond the weapon range for vehicle hits.
+  maxVehicleRangeTolerance: 2.0
+
+###############################
+#                             #
+#       PacketRateGuard       #
+#                             #
+###############################
+# Applies a server-side token-bucket rate limit to incoming packets.
+# Vanilla's own per-type check only logs excess packets; this policy can drop them.
+packetRateGuard:
+  # Enable or disable this check.
+  isEnable: true
+  # Text that will be displayed to the player when receiving a punishment
+  punishText: "Suspicion of packet flooding"
+  # Punishment:
+  #  0 - do nothing
+  #  1 - log only
+  #  2 - kick the player after repeated violations and log
+  #  3 - ban the account after repeated violations and log; the IP and SteamID64 are
+  #      banned too only when general.banIpOnBan / general.banSteamIdOnBan are enabled
+  punishType: 2
+  # Global packet rate allowed per connection. The global bucket is consumed by every
+  # non-exempt packet, including packets that also have a per-type limit below.
+  globalPerSecond: 400
+  # Maximum burst size for the global bucket.
+  globalBurst: 800
+  # Drop packets that exceed a limit. When false, violations are only logged and counted.
+  blockOnExceed: true
+  # Number of violations inside the window that trigger a kick or ban.
+  violationsBeforePunish: 5
+  # Sliding window in seconds used to count violations.
+  violationWindowSeconds: 10
+  # Per-packet-type limits. Each type also consumes the global bucket.
+  # A type bucket accepts a burst equal to its per-second value.
+  overrides:
+    ChatMessageFromPlayer: 8
+    ClientCommand: 20
+    ItemTransaction: 40
+    ItemStats: 30
+    SyncItemFields: 30
+    RequestItemsForContainer: 8
+    AddTicket: 3
+    ViewTickets: 3
+    WorldMap: 8
+    SyncIsoObject: 30
+    ChunkObjectStateRequest: 15
+    InvMngReqItem: 10
+    InvMngRemoveItem: 10
+    InvMngUpdateItem: 10
+    PlayerInventory: 5
+
+###############################
+#                             #
+#      JoinPrivacyGuard       #
+#                             #
+###############################
+# Hides distant player profiles and the distant vehicle request oracle.
+# Passive packet filtering only: there is no punishment, logging, or kick/ban.
+joinPrivacyGuard:
+  # Enable or disable this filter.
+  isEnable: true
+  # Do not send ConnectedPlayer (coordinates, role, SteamID, XP, visuals, equipment)
+  # for players that are outside the receiving connection's relevance area.
+  # The player's own packet is always sent. ExtraInfo is only sent to connections
+  # that received the profile, and identical login broadcasts are deduplicated.
+  # Privileged connections can bypass the filter with allowPrivileged.
+  filterConnectedPlayers: true
+  # Suppress VehicleRemove answers for flag-16384 VehicleRequest packets when the
+  # requesting connection never received that vehicle's full or regular update.
+  # This closes the oracle that reveals whether a distant vehicle exists.
+  filterVehicleOracle: true
+  # Let SeesInvisiblePlayers/SeeWorldMap roles and the vanilla admin/observer roles
+  # receive every player profile and extra info, as vanilla does.
+  allowPrivileged: true
+
+###############################
+#                             #
+#      SafehousePrivacy       #
+#                             #
+###############################
+# Hides foreign safehouse coordinates, owners, and members from clients.
+# The initial login snapshot and later sync/release broadcasts are filtered per
+# connection. There is no punishment for this policy.
+safehousePrivacy:
+  # Enable or disable this filter.
+  isEnable: true
+  # Maximum distance in tiles from the safehouse rectangle at which a foreign
+  # safehouse becomes visible. Distance is measured to the nearest rectangle edge.
+  maxDistance: 64.0
+  # Let roles with CanSetupSafehouses and the admin/observer roles see every
+  # safehouse, as vanilla staff clients do.
+  allowPrivileged: true
+  # Always show safehouses owned by the receiving player, regardless of distance.
+  includeOwned: true
+  # Always show safehouses where the receiving player is a member, regardless of
+  # distance.
+  includeMember: true
+
+###############################
+#                             #
+#       WorldMapPrivacy       #
+#                             #
+###############################
+# Hides foreign private world map symbols from clients.
+# The initial login snapshot and later symbol updates are filtered per connection.
+# Hidden symbols are never serialized, so they cannot be recovered by the client.
+# There is no punishment for this policy.
+worldMapPrivacy:
+  # Enable or disable this filter.
+  isEnable: true
+  # Let roles with SeeWorldMap and the admin/observer roles see every shared symbol.
+  allowPrivileged: true
+  # Always show a symbol to its author.
+  includeAuthor: true
+  # Show shared symbols marked "everyone".
+  includeEveryone: true
+  # Show shared symbols marked for the author's faction.
+  includeFaction: true
+  # Show shared symbols marked for the author's safehouse.
+  includeSafehouse: true
+  # Show shared symbols whose explicit player list contains the recipient.
+  includePlayers: true
 
 ###############################
 #                             #
 #        ChatFilter           #
 #                             #
 ###############################
-# Filtering chat messages from players
+# Filters chat messages with the configured dictionaries and patterns.
 chatFilter:
-  # Status of this chat filter: enabled or disabled
+  # Enable or disable this chat filter.
   isEnable: true
   # Text displayed when a message is blocked
   # Template: <WORD> - forbidden word
@@ -299,25 +493,34 @@ chatFilter:
   # Text that will be displayed to the player when receiving a punishment
   # Template: <WORD> - forbidden word
   punishText: "Using prohibited words in chat"
-  # Choice of punishment for certain types of cheats
-  #  0 - nothing,
-  #  1 - only logging + blocking message,
-  #  2 - kick from the server + logging + blocking message,
-  #  3 - blocking by IP/SteamID + logging) + blocking message.
+  # Punishment:
+  #  0 - do nothing and allow the message
+  #  1 - log only and block the message
+  #  2 - kick the player, log, and block the message
+  #  3 - ban the account, log, and block the message; the IP and SteamID64 are
+  #      banned too only when general.banIpOnBan / general.banSteamIdOnBan are enabled
   punishType: 1
   # List of words allowed on the server, even if they fall into prohibited patterns. List separated by commas.
   # Write in lower case.
   whiteListWords: "перебанит, потреблять"
   # List of individual words prohibited on the server. List separated by commas.
   # Write in lower case.
+  # This local dictionary is always active, including when GitHub is unavailable.
   blackListWords: "ахуенный, ахуеный, бля, блять, гавно, гей, долбоеб, долбоёб, еба, ебля, ебу, жопа, клитор, 
   манда, москаль, нехуя, нихуя, оргазм, оргия, офигел, охрененный охеренный, охуенный, охуеный, пздц, пипец, ппц, 
   прошмандовка, ска, сперма, сук, сука, сучка, уебан, фига, хер, хера, херня, херота, хрен, хуй, хуйня, хуйца, хули, 
   хуя, шалава, шлюха, тварь, хохол, чурка"
-  # Link to file with swear words
-  banWordsRawListUrl:
+  # Repository and branch whose wordlists directory is read through the GitHub Contents API on every start.
+  # All regular *.txt files in that directory are discovered automatically; do not list file names here.
+  wordListsRepository: "Brov3r/Protegon"
+  wordListsBranch: "main"
+  # Timeout for each GitHub/word list request in milliseconds.
+  # If GitHub is slow, unavailable, or rate-limited, the local dictionary above is used immediately.
+  wordListsRequestTimeoutMs: 5000
+  # Explicit word list URLs fetched in addition to the files discovered in the GitHub wordlists directory.
+  # Legacy key: banWordsRawListUrl (used only when extraWordListUrls is absent).
+  extraWordListUrls:
     - "https://raw.githubusercontent.com/bars38/Russian_ban_words/master/words.txt"
-    - "https://raw.githubusercontent.com/Brov3r/Protegon/main/BanWords/filter_steam_russian.txt"
   # Regular expression patterns for banned words
   # Write in lower case.
   patternListWords:
@@ -330,37 +533,3 @@ chatFilter:
     - "\\w*(мудак|г(о|а)ндон|пизд|залуп|х(у(й|е|ё|и|я|ю)|ер|рен))\\w*"
     - "n+([ehiy]+|ay|ey|io|[il]+)[bgq$]+h?(a+|aer|a+h+|a+r+|e+|ea|eoa|e+r+|ie|ier|let|lit|o|or|r+|u|uh|uhr|u+r+|ward|y+)s*"
     - "f[ae]y?g+[oeiu]+t+s?"
-
-###############################
-#                             #
-#        SafeHouse            #
-#                             #
-###############################
-# Anti-cheat that prevents the use of SafeHouse Cheat
-safeHouse:
-  # Status of this anti-cheat: enabled or disabled
-  isEnable: true
-  # Text that will be displayed to the player when receiving a punishment
-  punishText: "Suspicion of using a cheat on safehouse"
-  #  0 - nothing,
-  #  1 - only logging,
-  #  2 - kick from the server + logging,
-  #  3 - blocking by IP/SteamID + logging).
-  punishType: 3
-
-###############################
-#                             #
-#        SafeHouse Items      #
-#                             #
-###############################
-# Anti-cheat that prevents the use of SafeHouse Cheat
-safeHouseItems:
-  # Status of this anti-cheat: enabled or disabled
-  isEnable: true
-  # Text that will be displayed to the player when receiving a punishment
-  punishText: "Suspicion of attempting to steal items from someone else's safehouse"
-  #  0 - nothing,
-  #  1 - only logging,
-  #  2 - kick from the server + logging,
-  #  3 - blocking by IP/SteamID + logging).
-  punishType: 2

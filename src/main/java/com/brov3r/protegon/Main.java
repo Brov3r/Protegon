@@ -1,62 +1,81 @@
 package com.brov3r.protegon;
 
-import com.avrix.events.EventManager;
-import com.avrix.plugin.Metadata;
-import com.avrix.plugin.Plugin;
-import com.avrix.utils.YamlFile;
-import com.brov3r.protegon.handlers.OnPlayerBanHandler;
-import com.brov3r.protegon.handlers.OnPlayerKickHandler;
-import com.brov3r.protegon.modules.ChatModule;
+import com.avrix.api.config.Config;
+import com.avrix.api.config.ConfigManager;
+import com.avrix.plugins.Plugin;
+import com.avrix.plugins.PluginData;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.spongepowered.configurate.CommentedConfigurationNode;
 
 /**
- * Main entry point of the example plugin
+ * Protegon plugin entrypoint.
+ *
+ * <p>Loads the plugin configuration on initialization and delegates module registration
+ * and shutdown to {@link ModuleManager}. The configuration is exposed as a
+ * {@link CommentedConfigurationNode} so modules can read values with defaults.</p>
  */
-public class Main extends Plugin {
+public final class Main implements Plugin {
+    private static final Logger LOGGER = LoggerFactory.getLogger(Main.class);
+
     private static Main instance;
+    private static PluginData pluginData;
+    private static Config<CommentedConfigurationNode> config;
 
     /**
-     * Constructs a new {@link Plugin} with the specified metadata.
-     * Metadata is transferred when the plugin is loaded into the game context.
+     * Loads the plugin configuration and registers the enabled modules.
      *
-     * @param metadata The {@link Metadata} associated with this plugin.
-     */
-    public Main(Metadata metadata) {
-        super(metadata);
-    }
-
-    /**
-     * Called when the plugin is initialized.
-     * <p>
-     * Implementing classes should override this method to provide the initialization logic.
+     * @param data plugin metadata and data directory supplied by the loader
      */
     @Override
-    public void onInitialize() {
+    public void onInitialize(PluginData data) {
         instance = this;
-        loadDefaultConfig();
-
-        EventManager.addListener(new OnPlayerBanHandler());
-        EventManager.addListener(new OnPlayerKickHandler());
+        pluginData = data;
+        config = ConfigManager.loadDefaultConfig(data);
 
         ModuleManager.loadModules();
-
-        ChatModule.initFilters();
     }
 
     /**
-     * Getting a plugin instance
+     * Shuts down the modules and releases the plugin configuration.
      *
-     * @return plugin instance
+     * <p>The configuration is cleared before modules are shut down so late asynchronous
+     * results cannot act on stale settings.</p>
+     */
+    @Override
+    public void onShutdown() {
+        PluginData data = pluginData;
+        config = null;
+
+        ModuleManager.shutdown();
+        instance = null;
+        pluginData = null;
+
+        if (data != null) {
+            ConfigManager.unload(data);
+        }
+
+        LOGGER.info("Protegon stopped");
+    }
+
+    /**
+     * Returns the active plugin instance.
+     *
+     * @return plugin instance, or {@code null} before initialization
      */
     public static Main getInstance() {
         return instance;
     }
 
     /**
-     * Getting an instance of the standard plugin config
+     * Returns the active plugin configuration tree.
      *
-     * @return config instance
+     * <p>When the configuration has not been loaded, an empty root node is returned so
+     * callers can still use the same path-based accessors.</p>
+     *
+     * @return root configuration node, or an empty root node before initialization
      */
-    public static YamlFile getConfig() {
-        return instance.getDefaultConfig();
+    public static CommentedConfigurationNode getConfig() {
+        return config == null ? CommentedConfigurationNode.root() : config.node();
     }
 }

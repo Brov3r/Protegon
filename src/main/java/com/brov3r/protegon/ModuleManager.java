@@ -1,111 +1,146 @@
 package com.brov3r.protegon;
 
-import com.avrix.Launcher;
+import com.avrix.api.events.EventManager;
+import com.brov3r.protegon.handlers.OnAddIncomingHandler;
+import com.brov3r.protegon.modules.ChangeStatsModule;
+import com.brov3r.protegon.modules.CharacterGuardModule;
+import com.brov3r.protegon.modules.ChatModule;
+import com.brov3r.protegon.modules.ChatProvenanceGuardModule;
+import com.brov3r.protegon.modules.ClientCommandGuardModule;
+import com.brov3r.protegon.modules.CombatGuardModule;
+import com.brov3r.protegon.modules.FactionGuardModule;
+import com.brov3r.protegon.modules.InventoryGuardModule;
+import com.brov3r.protegon.modules.ItemGuardModule;
+import com.brov3r.protegon.modules.JoinPrivacyGuardModule;
 import com.brov3r.protegon.modules.Module;
+import com.brov3r.protegon.modules.PacketRateGuardModule;
+import com.brov3r.protegon.modules.SafehousePrivacyModule;
+import com.brov3r.protegon.modules.ThunderModule;
+import com.brov3r.protegon.modules.WorldMapPrivacyModule;
+import com.brov3r.protegon.modules.TicketGuardModule;
+import com.brov3r.protegon.modules.VpnModule;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
-import java.io.File;
-import java.io.IOException;
-import java.lang.reflect.InvocationTargetException;
-import java.net.JarURLConnection;
-import java.net.URL;
-import java.net.URLClassLoader;
 import java.util.ArrayList;
-import java.util.Enumeration;
+import java.util.Collections;
 import java.util.List;
-import java.util.jar.JarEntry;
-import java.util.jar.JarFile;
 
 /**
- * The {@code ModuleManager} class is responsible for loading and managing Protegon modules.
- * It locates and instantiates all classes that extend the {@link Module} class within the provided JAR file.
+ * Registers the Protegon policies enabled in the plugin configuration.
+ *
+ * <p>The registry contains every enabled policy and is also the source for the startup
+ * log. Only modules that actually contain Avrix event handlers are registered with
+ * {@link EventManager}; stateless or mixin-backed policies are activated through
+ * {@link Module#onEnable()} instead.</p>
  */
-public class ModuleManager {
-    /**
-     * A list of loaded Protegon modules.
-     */
-    private static final List<Module> modules = new ArrayList<>();
+public final class ModuleManager {
+    private static final Logger LOGGER = LoggerFactory.getLogger(ModuleManager.class);
+    private static final Object LISTENER_OWNER = new Object();
+    private static final List<Module> MODULES = new ArrayList<>();
 
     /**
-     * Retrieves the list of loaded modules.
+     * Prevents instantiation of the static registry.
      *
-     * @return A list of loaded modules.
+     * @throws UnsupportedOperationException always
      */
-    public static List<Module> getModules() {
-        return modules;
+    private ModuleManager() {
+        throw new UnsupportedOperationException("Static utility class cannot be instantiated");
     }
 
     /**
-     * Loads Protegon modules from the JAR file that the application is running from.
-     * This method locates all classes that extend the {@link Module} class and instantiates them.
+     * Returns the registered modules as an unmodifiable live view.
      *
-     * <p>If an error occurs during the loading process, it is logged to the console.</p>
+     * @return unmodifiable view; it reflects later load and shutdown calls
+     */
+    public static List<Module> getModules() {
+        return Collections.unmodifiableList(MODULES);
+    }
+
+    /**
+     * Registers all policies enabled in the current configuration.
+     *
+     * <p>Calling this method again first unregisters the previous modules, listeners,
+     * and chat filter. An empty set of enabled policies is a valid configuration.</p>
      */
     public static void loadModules() {
-        File jarFile;
-        URL jarUrl;
+        shutdown();
+
+        VpnModule vpn = registerModule(new VpnModule());
+        if (vpn != null) {
+            EventManager.register(LISTENER_OWNER, vpn);
+        }
+
+        registerModule(new ChatModule());
+        registerModule(new ChatProvenanceGuardModule());
+        registerModule(new ChangeStatsModule());
+        registerModule(new ThunderModule());
+        registerModule(new ItemGuardModule());
+        registerModule(new InventoryGuardModule());
+        registerModule(new TicketGuardModule());
+        registerModule(new FactionGuardModule());
+        registerModule(new CharacterGuardModule());
+        registerModule(new ClientCommandGuardModule());
+        registerModule(new CombatGuardModule());
+        registerModule(new PacketRateGuardModule());
+        registerModule(new JoinPrivacyGuardModule());
+
+        SafehousePrivacyModule safehousePrivacy = registerModule(new SafehousePrivacyModule());
+        if (safehousePrivacy != null) {
+            EventManager.register(LISTENER_OWNER, safehousePrivacy);
+        }
+
+        WorldMapPrivacyModule worldMapPrivacy = registerModule(new WorldMapPrivacyModule());
+        if (worldMapPrivacy != null) {
+            EventManager.register(LISTENER_OWNER, worldMapPrivacy);
+        }
+
+        if (isEnabled("general", "isLogPacket")) {
+            EventManager.register(LISTENER_OWNER, new OnAddIncomingHandler());
+            LOGGER.info("Packet logging enabled");
+        }
+
+        if (!MODULES.isEmpty()) {
+            LOGGER.info("Protegon modules loaded: {}",
+                    String.join(", ", MODULES.stream().map(Module::getName).toList()));
+        }
+    }
+
+    /**
+     * Unregisters all listeners, deactivates every module, and clears the registry.
+     */
+    public static void shutdown() {
+        EventManager.unregisterAll(LISTENER_OWNER);
+
+        for (Module module : MODULES) {
+            try {
+                module.onDisable();
+            } catch (RuntimeException exception) {
+                LOGGER.error("Failed to disable module '{}'", module.getName(), exception);
+            }
+        }
+
+        MODULES.clear();
+    }
+
+    private static <T extends Module> T registerModule(T module) {
+        if (!module.isEnabled()) {
+            LOGGER.debug("Module '{}' is disabled", module.getName());
+            return null;
+        }
+
         try {
-            jarFile = new File(Main.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-            jarUrl = jarFile.toURI().toURL();
-        } catch (Exception e) {
-            System.err.println("[!] Error resolving the JAR file location: " + e.getMessage());
-            return;
+            module.onEnable();
+        } catch (RuntimeException exception) {
+            LOGGER.error("Failed to enable module '{}'", module.getName(), exception);
+            return null;
         }
 
-        try (URLClassLoader classLoader = new URLClassLoader(new URL[]{jarUrl}, Launcher.class.getClassLoader())) {
-            JarURLConnection jarConnection = (JarURLConnection) new URL("jar:file:" + jarFile + "!/").openConnection();
-            JarFile jar = jarConnection.getJarFile();
-            Enumeration<JarEntry> entries = jar.entries();
+        MODULES.add(module);
+        return module;
+    }
 
-            while (entries.hasMoreElements()) {
-                JarEntry entry = entries.nextElement();
-                if (entry.getName().endsWith(".class") && entry.getName().startsWith("com/brov3r/protegon/modules")) {
-                    String className = entry.getName().replace("/", ".").replace(".class", "");
-
-                    try {
-                        Class<?> clazz = classLoader.loadClass(className);
-                        
-                        if (java.lang.reflect.Modifier.isAbstract(clazz.getModifiers())) {
-                            continue;
-                        }
-
-                        if (Module.class.isAssignableFrom(clazz)) {
-                            Module module = (Module) clazz.getDeclaredConstructor().newInstance();
-                            modules.add(module);
-                        }
-                    } catch (ClassNotFoundException e) {
-                        System.err.println("[!] Class not found: " + className);
-                        throw e;
-                    } catch (InstantiationException e) {
-                        System.err.println("[!] Failed to instantiate Protegon module class: " + className);
-                        throw e;
-                    } catch (IllegalAccessException e) {
-                        System.err.println("[!] Illegal access when instantiating Protegon module class: " + className);
-                        throw e;
-                    } catch (NoSuchMethodException e) {
-                        System.err.println("[!] No default constructor found for Protegon module class: " + className);
-                        throw e;
-                    } catch (InvocationTargetException e) {
-                        System.err.println("[!] Error occurred while invoking constructor for class: '" + className + "'. Cause: " + e.getCause());
-                        throw e;
-                    }
-                }
-            }
-        } catch (IOException e) {
-            System.err.println("[!] IO exception occurred while accessing the JAR file: " + e.getMessage());
-        } catch (Exception e) {
-            System.err.println("[!] Critical error occurred while loading Protegon modules! Reason: " + e.getMessage());
-        }
-
-        if (modules.isEmpty()) return;
-
-        // Use StringBuilder to collect module names in a single line, separated by commas
-        StringBuilder moduleNames = new StringBuilder("[#] Protegon modules loaded: ");
-        for (int i = 0; i < modules.size(); i++) {
-            moduleNames.append(modules.get(i).getName());
-            if (i < modules.size() - 1) {
-                moduleNames.append(", ");
-            }
-        }
-        System.out.println(moduleNames);  // Print the final string with all module names
+    private static boolean isEnabled(String section, String key) {
+        return Main.getConfig().node(section, key).getBoolean(false);
     }
 }
