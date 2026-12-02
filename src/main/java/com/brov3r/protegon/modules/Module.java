@@ -9,38 +9,51 @@ import zombie.network.PacketTypes;
 import java.nio.ByteBuffer;
 
 /**
- * The {@code Module} class represents a base module in the Protegon system that handles specific types of packets.
- * Each module is characterized by a packet type, a name, and a description. This class is abstract,
- * meaning that specific modules must extend it and implement the {@link #handlePacket(ByteBuffer buffer, IsoPlayer player, UdpConnection connection)} method.
+ * Base contract for Protegon policies.
+ *
+ * <p>Modules expose their configuration section and are registered explicitly by
+ * {@code ModuleManager}; packet handling is optional. A module that declares a packet
+ * type may also implement {@link #handlePacket(ByteBuffer, IsoPlayer, UdpConnection)}.</p>
  */
 public abstract class Module {
     /**
-     * The type of packet that this module handles.
+     * Declared packet type, or {@code null} if the module does not process packets.
      */
     private final PacketTypes.PacketType packetType;
 
     /**
-     * The name of the module.
+     * Human-readable module name.
      */
     private final String name;
 
     /**
-     * The name of the module in config.
+     * Configuration section name of the module.
      */
     private final String configName;
 
     /**
-     * A brief description of what this module does.
+     * Short description of the policy.
      */
     private final String description;
 
     /**
-     * Constructs a new {@code Module} with the specified packet type, name, and description.
+     * Creates a module that does not handle packets.
      *
-     * @param type        The packet type that this module handles, defined in {@link PacketTypes.PacketType}.
-     * @param configName  The name of the module in config.
-     * @param name        The name of the module.
-     * @param description A brief description of the module's functionality.
+     * @param configName  configuration section name
+     * @param name        human-readable module name
+     * @param description short policy description
+     */
+    protected Module(String configName, String name, String description) {
+        this(null, configName, name, description);
+    }
+
+    /**
+     * Creates a module that handles the given packet type.
+     *
+     * @param type        packet type handled by the module
+     * @param configName  configuration section name
+     * @param name        human-readable module name
+     * @param description short policy description
      */
     public Module(PacketTypes.PacketType type, String configName, String name, String description) {
         this.description = description;
@@ -50,59 +63,93 @@ public abstract class Module {
     }
 
     /**
-     * Determines whether a packet should be ignored based on the module's configuration and the player's rights.
+     * Checks whether this policy is enabled in the current configuration.
      *
-     * @param player The {@link IsoPlayer} object representing the player associated with the packet.
-     * @return {@code true} if the packet should be ignored; {@code false} otherwise.
+     * <p>Missing sections are treated as disabled so older configuration files do not
+     * activate policies that were added later.</p>
+     *
+     * @return {@code true} when the module's {@code isEnable} flag is set
      */
-    public boolean isIgnorePacket(IsoPlayer player) {
-        return !Main.getConfig().getBoolean(configName + ".isEnable") || ModuleUtils.isPlayerHasRights(player);
+    public boolean isEnabled() {
+        return Main.getConfig().node(configName, "isEnable").getBoolean(false);
     }
 
     /**
-     * Returns the name of this module in config.
+     * Determines whether a packet from the given player should be ignored.
      *
-     * @return The name of the module in config.
+     * @param player player associated with the packet
+     * @return {@code true} when the module is disabled or the player is exempt
+     */
+    public boolean isIgnorePacket(IsoPlayer player) {
+        return !isEnabled() || ModuleUtils.isExempt(configName, player);
+    }
+
+    /**
+     * Returns the configuration section name of this module.
+     *
+     * @return configuration section name
      */
     public String getConfigName() {
         return configName;
     }
 
     /**
-     * Returns the packet type that this module handles.
+     * Returns the packet type declared by this module.
      *
-     * @return The packet type associated with this module.
+     * @return declared packet type, or {@code null} when no packet handling is declared
      */
     public PacketTypes.PacketType getPacketType() {
         return packetType;
     }
 
     /**
-     * Returns the description of this module.
+     * Returns the human-readable module name.
      *
-     * @return The description of the module's functionality.
-     */
-    public String getDescription() {
-        return description;
-    }
-
-    /**
-     * Returns the name of this module.
-     *
-     * @return The name of the module.
+     * @return module name
      */
     public String getName() {
         return name;
     }
 
     /**
-     * Handles the processing of a packet received from a {@link UdpConnection}.
-     * This method must be implemented by subclasses to define the specific behavior
-     * when a packet of the associated type is received.
+     * Returns the short policy description.
      *
-     * @param buffer     The {@link ByteBuffer} containing the packet data.
-     * @param player     The {@link IsoPlayer} object.
-     * @param connection The {@link UdpConnection} from which the packet originated.
+     * @return policy description
      */
-    public abstract void handlePacket(ByteBuffer buffer, IsoPlayer player, UdpConnection connection);
+    public String getDescription() {
+        return description;
+    }
+
+    /**
+     * Activates this module after {@code ModuleManager} accepted it as enabled.
+     *
+     * <p>The base implementation does nothing. Modules with runtime state override this
+     * method so disabled or shut-down policies are not reachable from mixins.</p>
+     */
+    public void onEnable() {
+        // Stateless modules need no activation.
+    }
+
+    /**
+     * Deactivates this module before {@code ModuleManager} clears the active registry.
+     *
+     * <p>The base implementation does nothing. Modules with runtime state override this
+     * method to release resources and make static policy entry points inactive.</p>
+     */
+    public void onDisable() {
+        // Stateless modules need no cleanup.
+    }
+
+    /**
+     * Handles a packet of this module's packet type.
+     *
+     * <p>The base implementation ignores the packet.</p>
+     *
+     * @param buffer     packet payload
+     * @param player     player associated with the packet
+     * @param connection connection that sent the packet
+     */
+    public void handlePacket(ByteBuffer buffer, IsoPlayer player, UdpConnection connection) {
+        // Modules without packet handling intentionally do nothing.
+    }
 }

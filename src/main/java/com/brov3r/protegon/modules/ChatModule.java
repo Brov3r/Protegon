@@ -1,166 +1,173 @@
 package com.brov3r.protegon.modules;
 
-import com.avrix.utils.ChatUtils;
-import com.avrix.utils.PlayerUtils;
+import com.avrix.api.utils.ChatMessageUtils;
 import com.brov3r.protegon.Main;
+import com.brov3r.protegon.enums.PunishType;
+import com.brov3r.protegon.utils.ChatWordFilterConfig;
 import com.brov3r.protegon.utils.ModuleUtils;
 import zombie.characters.IsoPlayer;
-import zombie.chat.ChatBase;
 import zombie.chat.ChatMessage;
 import zombie.core.raknet.UdpConnection;
-import zombie.network.PacketTypes;
 
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.net.URL;
-import java.nio.ByteBuffer;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.Optional;
 
 /**
- * Chat
+ * Filters outgoing player chat messages with the configurable word lists.
+ *
+ * <p>The filter is available immediately with its local dictionary and is refreshed in
+ * the background. The chat mixin calls {@link #shouldBlockMessage(UdpConnection,
+ * ChatMessage)} for a player message before the server broadcasts it or relays it to
+ * Discord. Messages arriving from Discord are not part of this policy.</p>
  */
 public class ChatModule extends Module {
-    private static final List<String> cachedBanWords = new ArrayList<>();
+    private static final String CONFIG_SECTION = "chatFilter";
+    private static final String SPACE_SYMBOL = "\u200B";
 
-    private static final String moduleName = "chatFilter";
+    private static volatile ChatWordFilter wordFilter;
 
     /**
-     * Constructs a new {@code Module} with the specified packet type, name, and description.
+     * Creates the chat filter module descriptor.
      */
     public ChatModule() {
-        super(PacketTypes.PacketType.ChatMessageFromPlayer, "chatFilter", "Chat Filter", "Filter for prohibited words and other things");
+        super(CONFIG_SECTION, "Chat Filter", "Filter for prohibited words and other things");
     }
 
     /**
-     * Initializing filters for prohibited words.
+     * Initializes the word filter when the module is enabled.
      */
-    public static void initFilters() {
-        List<String> banWordsURLList = Main.getConfig().getStringList(moduleName + ".banWordsRawListUrl");
+    @Override
+    public void onEnable() {
+        initFilters();
+    }
 
-        for (String url : banWordsURLList) {
-            try {
-                List<String> wordsFromUrl = fetchWordsFromUrl(url);
-                cachedBanWords.addAll(wordsFromUrl);
-            } catch (IOException e) {
-                System.err.printf("[!] Chat - Failed to fetch ban words from URL %s: %s%n", url, e.getMessage());
-            }
+    /**
+     * Releases the word filter when the module is disabled or the plugin shuts down.
+     */
+    @Override
+    public void onDisable() {
+        shutdown();
+    }
+
+    /**
+     * Creates the word filter and starts its background refresh.
+     *
+     * <p>This method is called by {@code ModuleManager} after the plugin configuration is
+     * loaded. Calling it again replaces the previous filter and closes its worker.</p>
+     */
+    public static synchronized void initFilters() {
+        ChatWordFilter filter = new ChatWordFilter(ChatWordFilterConfig.load());
+        filter.start();
+
+        ChatWordFilter previous = wordFilter;
+        wordFilter = filter;
+
+        if (previous != null) {
+            previous.close();
         }
     }
 
     /**
-     * Loads words from the specified URL.
-     *
-     * @param urlString The URL to load the words.
-     * @return A list of words loaded from the URL.
-     * @throws IOException if an I/O error occurs while loading data.
+     * Releases the active word filter.
      */
-    private static List<String> fetchWordsFromUrl(String urlString) throws IOException {
-        List<String> words = new ArrayList<>();
-        URL url = new URL(urlString);
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(url.openStream()))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                // We split the line into words, taking into account possible separation by commas or new lines
-                String[] wordsArray = line.trim().split("[,\\s]+");
-                for (String word : wordsArray) {
-                    if (!word.isEmpty()) {
-                        words.add(word.toLowerCase()); // Convert the word to lower case and add it to the list
-                    }
-                }
-            }
+    public static synchronized void shutdown() {
+        ChatWordFilter previous = wordFilter;
+        wordFilter = null;
+
+        if (previous != null) {
+            previous.close();
         }
-        return words;
     }
 
     /**
-     * Handles incoming chat messages, filters forbidden words, and applies anti-cheat measures.
+     * Checks an outgoing player message against the active word filter.
      *
-     * @param chatBase The ChatBase instance representing the chat base.
-     * @param message  The ChatMessage instance containing the chat message details.
-     * @return true if the chat message is allowed; false if it contains forbidden words and actions are taken.
+     * <p>The message arrives after the chat server has verified chat membership and that
+     * the author belongs to the sending connection. The player is resolved only inside
+     * that connection, so splitscreen slots cannot be confused. The mixin invokes this
+     * method only for the player packet path; Discord-originated messages are outside its
+     * scope.</p>
+     *
+     * @param connection connection that sent the message
+     * @param message    player chat message about to be broadcast
+     * @return {@code true} when the message must not be broadcast
      */
-    public static boolean handleChatMessage(ChatBase chatBase, ChatMessage message) {
+    public static boolean shouldBlockMessage(UdpConnection connection, ChatMessage message) {
+        ChatWordFilter filter = wordFilter;
+        if (filter == null || connection == null || message == null) {
+            return false;
+        }
+
         String text = message.getText();
-        String[] words = text.split(" ");
-        IsoPlayer player = PlayerUtils.getPlayerByUsername(message.getAuthor());
-
-        if (player == null) return false;
-
-        UdpConnection connection = PlayerUtils.getUdpConnectionByPlayer(player);
-        if (connection == null) return false;
-
-        // Check if chat filter is enabled and if player has rights to bypass it
-        if (!Main.getConfig().getBoolean(moduleName + ".isEnable") || ModuleUtils.isPlayerHasRights(player))
-            return true;
-
-        for (String word : words) {
-            if (!isForbiddenWord(word.toLowerCase())) continue;
-
-            ModuleUtils.punishPlayer(moduleName + "", connection);
-
-            if (Main.getConfig().getInt(moduleName + ".punishType") != 0) {
-                // Send a blocking message to the player if punishment type is not zero
-                ChatUtils.sendMessageToPlayer(connection, Main.getConfig().getString(moduleName + ".blockingChatMessage")
-                        .replace("<WORD>", word)
-                        .replace("<SPACE>", ChatUtils.SPACE_SYMBOL));
-                return false;
-            }
+        if (text == null || text.isBlank()) {
+            return false;
         }
 
+        if (!Main.getConfig().node(CONFIG_SECTION, "isEnable").getBoolean(false)) {
+            return false;
+        }
+
+        String author = message.getAuthor();
+        if (author == null || author.isBlank()) {
+            return false;
+        }
+
+        IsoPlayer player = findPlayer(connection, author);
+        if (player == null || ModuleUtils.isExempt(CONFIG_SECTION, player)) {
+            return false;
+        }
+
+        Optional<String> forbiddenWord = filter.findForbiddenWord(text);
+        if (forbiddenWord.isEmpty()) {
+            return false;
+        }
+
+        int punishment = ModuleUtils.punishPlayer(CONFIG_SECTION, connection, player);
+        if (punishment == PunishType.NOTHING.ordinal()) {
+            return false;
+        }
+
+        ChatMessageUtils.sendMessage(connection, buildBlockingMessage(forbiddenWord.get()));
         return true;
     }
 
-    /**
-     * Checks if a word is forbidden based on configured filters.
-     *
-     * @param word The word to check.
-     * @return true if the word is forbidden; false if allowed.
-     */
-    private static boolean isForbiddenWord(String word) {
-        ArrayList<String> whiteWords = new ArrayList<>(List.of(Main.getConfig().getString(moduleName + ".whiteListWords")
-                .trim()
-                .replace("\n", "")
-                .replace(" ", "")
-                .split(",")));
-
-        ArrayList<String> blackWords = new ArrayList<>(List.of(Main.getConfig().getString(moduleName + ".blackListWords")
-                .trim()
-                .replace("\n", "")
-                .replace(" ", "")
-                .split(",")));
-
-        // Check against white list words
-        if (whiteWords.contains(word.toLowerCase())) return false;
-
-        // Check against black list words
-        if (blackWords.contains(word.toLowerCase())) return true;
-
-        // Check against pattern list words
-        for (String template : Main.getConfig().getStringList(moduleName + ".patternListWords")) {
-            Pattern pattern = Pattern.compile(template);
-            Matcher matcher = pattern.matcher(word);
-
-            if (matcher.find()) return true;
+    private static IsoPlayer findPlayer(UdpConnection connection, String author) {
+        for (IsoPlayer candidate : connection.players) {
+            if (candidate != null && author.equalsIgnoreCase(candidate.getUsername())) {
+                return candidate;
+            }
         }
+        return null;
+    }
 
-        return cachedBanWords.contains(word.toLowerCase());
+    private static String buildBlockingMessage(String word) {
+        String template = Main.getConfig()
+                .node(CONFIG_SECTION, "blockingChatMessage")
+                .getString("<RGB:1,1,1> [ <SPACE> <RGB:0.8,0.4,0.2> ! <SPACE> <RGB:1,1,1> ] "
+                        + "Your message has been blocked! Word: <SPACE> <RGB:0.8,0.4,0.2> <WORD>");
+
+        return formatBlockingMessage(template, word);
     }
 
     /**
-     * Handles the processing of a packet received from a {@link UdpConnection}.
-     * This method must be implemented by subclasses to define the specific behavior
-     * when a packet of the associated type is received.
+     * Substitutes the block notice placeholders without letting the matched word inject
+     * rich-text commands.
      *
-     * @param buffer     The {@link ByteBuffer} containing the packet data.
-     * @param player     The {@link IsoPlayer} object.
-     * @param connection The {@link UdpConnection} from which the packet originated.
+     * <p>The client chat panel parses {@code <...>} commands before it restores
+     * {@code &lt;} and {@code &gt;} to literal brackets, so the word is escaped that way
+     * first. {@code <SPACE>} is restored to the zero-width space used by the legacy Avrix
+     * chat helper; unlike {@code U+0020}, the client's {@link String#trim()} does not
+     * remove it.</p>
+     *
+     * @param template configured block notice template
+     * @param word     matched forbidden word, may be {@code null}
+     * @return formatted notice safe for the chat rich-text renderer
      */
-    @Override
-    public void handlePacket(ByteBuffer buffer, IsoPlayer player, UdpConnection connection) {
-        // Ignore
+    static String formatBlockingMessage(String template, String word) {
+        String safeWord = word == null ? "" : word
+                .replace("<", "&lt;")
+                .replace(">", "&gt;");
+
+        return template.replace("<WORD>", safeWord)
+                .replace("<SPACE>", SPACE_SYMBOL);
     }
 }

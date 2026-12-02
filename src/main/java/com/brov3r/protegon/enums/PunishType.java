@@ -1,7 +1,7 @@
 package com.brov3r.protegon.enums;
 
 /**
- * Enumerates types of punishment that can be applied to a player.
+ * Punishment modes applied to players by Protegon policies.
  */
 public enum PunishType {
     /**
@@ -10,17 +10,17 @@ public enum PunishType {
     NOTHING,
 
     /**
-     * Logging the offense without any active punishment.
+     * The violation is logged without punishing the player.
      */
     LOGGING,
 
     /**
-     * Kicking the player from the server as a punishment.
+     * The player is kicked from the server.
      */
     KICK,
 
     /**
-     * Banning the player from the server as a punishment.
+     * The player is banned from the server.
      */
     BAN
 }

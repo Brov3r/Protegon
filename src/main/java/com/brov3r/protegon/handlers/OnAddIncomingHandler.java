@@ -1,106 +1,73 @@
 package com.brov3r.protegon.handlers;
 
-import com.avrix.utils.PlayerUtils;
+import com.avrix.api.events.SubscribeEvent;
+import com.avrix.api.network.NetworkEvents;
+import com.avrix.api.network.NetworkSide;
+import com.avrix.api.network.PacketReceivedEvent;
 import com.brov3r.protegon.Main;
-import com.brov3r.protegon.ModuleManager;
-import com.brov3r.protegon.modules.Module;
+import com.brov3r.protegon.utils.ConfigUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import zombie.core.network.ByteBufferReader;
 import zombie.core.raknet.UdpConnection;
-import zombie.network.PacketTypes;
-import zombie.network.ZomboidNetData;
-import zombie.network.ZomboidNetDataPool;
 
-import java.nio.ByteBuffer;
+import java.util.List;
 
 /**
- * The {@code OnAddIncomingHandler} class is responsible for handling incoming network events
- * by processing received packets. It provides functionality to block certain packets and
- * logs packet information if configured.
+ * Logs incoming server packets when packet logging is enabled.
+ *
+ * <p>The listener only observes traffic. {@link #shouldBlockIncomingPacket(short,
+ * ByteBufferReader, UdpConnection)} is a permissive default for the server mixin and
+ * always allows the packet.</p>
  */
-public class OnAddIncomingHandler {
-    /**
-     * Flag indicating whether packets should be blocked.
-     */
-    private static boolean shouldBlock = false;
+public final class OnAddIncomingHandler {
+    private static final Logger LOGGER = LoggerFactory.getLogger(OnAddIncomingHandler.class);
 
     /**
-     * Sets the flag to block packet processing.
-     * When set to true, the handler will block packets from being processed.
+     * Logs a packet received by the server unless its type is in the ignore list.
+     *
+     * @param event packet event published by the Avrix network layer
      */
-    public static void blockPacket() {
-        shouldBlock = true;
+    @SubscribeEvent(custom = NetworkEvents.PACKET_RECEIVED)
+    public void onPacketReceived(PacketReceivedEvent event) {
+        if (event.side() != NetworkSide.SERVER) {
+            return;
+        }
+
+        UdpConnection connection = event.connection();
+        if (connection == null) {
+            return;
+        }
+
+        if (!Main.getConfig().node("general", "isLogPacket").getBoolean(false)) {
+            return;
+        }
+
+        String packetName = event.type().name();
+        if (getIgnoredPacketTypes().contains(packetName)) {
+            return;
+        }
+
+        LOGGER.info("Received packet '{}' from player '{}'", packetName, connection.getUserName());
     }
 
     /**
-     * Should the packet be blocked
+     * Returns the default packet decision for the server mixin.
      *
-     * @return {@code true} if packet processing is blocked, {@code false} otherwise
+     * @param opcode     packet opcode
+     * @param reader     packet payload reader
+     * @param connection connection that sent the packet
+     * @return always {@code false}; packet blocking is not handled here
      */
-    public static boolean isShouldBlock() {
-        return shouldBlock;
+    public static boolean shouldBlockIncomingPacket(
+            short opcode,
+            ByteBufferReader reader,
+            UdpConnection connection
+    ) {
+        return false;
     }
 
-    /**
-     * Handles the incoming network event by processing the received packet.
-     *
-     * <p>This method reads the packet data from the provided {@link ByteBuffer} and processes
-     * it using registered {@link Module}s. It also logs packet information if configured.</p>
-     *
-     * @param opcode        the opcode of the packet
-     * @param data          the {@link ByteBuffer} containing packet data
-     * @param udpConnection the {@link UdpConnection} associated with the packet
-     */
-    public static void handlePacket(short opcode, ByteBuffer data, UdpConnection udpConnection) {
-        shouldBlock = false;
-
-        if (udpConnection == null) return;
-
-        // Check for empty or null data
-        if (data == null || data.limit() == 0) return;
-
-        ZomboidNetData packet;
-
-        // Create a copy of the buffer to isolate data
-        ByteBuffer buffer = ByteBuffer.allocate(data.remaining());
-        buffer.put(data);
-        buffer.flip();
-
-        // Use a pool to obtain a ZomboidNetData instance
-        if (buffer.limit() > 2048) {
-            packet = ZomboidNetDataPool.instance.getLong(buffer.limit());
-        } else {
-            packet = ZomboidNetDataPool.instance.get();
-        }
-
-        // Read packet data
-        packet.read(opcode, buffer, udpConnection);
-
-        PacketTypes.PacketType packetType = packet.type;
-
-        // Log packet details if configured and not in the ignore list
-        if (Main.getConfig().getBoolean("general.isLogPacket")
-                && !Main.getConfig().getStringList("general.ignorePacketType").contains(packetType.name())) {
-            System.out.printf("[#] Player %s > Packet: %s%n", udpConnection.username, packetType.name());
-        }
-
-        try {
-            // Process the packet with each registered module
-            for (Module module : ModuleManager.getModules()) {
-                if (packetType != module.getPacketType()) continue;
-
-                if (module.isIgnorePacket(PlayerUtils.getPlayerByUdpConnection(udpConnection))) continue;
-
-                module.handlePacket(packet.buffer, PlayerUtils.getPlayerByUdpConnection(udpConnection), udpConnection);
-
-                // Rewind the buffer for reuse
-                packet.buffer.rewind();
-            }
-        } catch (Exception e) {
-            // Format exception message for logging
-            String exceptionMessage = e.getCause() == null ? e.getMessage() : String.format("%s | %s",
-                    e.getMessage(), e.getCause().getMessage());
-            System.out.printf("[!] PacketHandler - An error occurred while processing packet '%s': %s%n", packetType.name(), exceptionMessage);
-
-            packet.buffer.rewind();
-        }
+    private static List<String> getIgnoredPacketTypes() {
+        return ConfigUtils.getStringList("general", "ignoredPacketTypes", "ignorePacketType");
     }
 }
